@@ -84,6 +84,13 @@ function Connect() {
   }
 }`;
 
+  const codexSnippet = `[mcp_servers.bothyboard]
+url = "${origin}/api/mcp"
+bearer_token_env_var = "BOTHY_BOARD_PAT"`;
+  const codexHeaderSnippet = `[mcp_servers.bothyboard]
+url = "${origin}/api/mcp"
+http_headers = { Authorization = ${JSON.stringify(`Bearer ${bearer}`)} }`;
+
   return (
     <div className="space-y-8">
       <div>
@@ -109,7 +116,60 @@ function Connect() {
       <PersonalTokens onPlaintext={setPat} active={pat} />
 
       <section>
-        <h2 className="mb-2 text-sm font-medium">Client config</h2>
+        <h2 className="mb-2 text-sm font-medium">Codex</h2>
+        <p className="mb-3 text-sm leading-relaxed text-muted">
+          Add this to ~/.codex/config.toml. Set BOTHY_BOARD_PAT to your personal access token in the
+          environment that launches Codex, then restart Codex and check /mcp. The
+          bearer_token_env_var value is the variable name, not the token itself. Use a PAT directly;
+          BothyBoard does not provide an MCP OAuth login.
+        </p>
+        <pre className="overflow-x-auto rounded-[var(--radius-lg)] border border-border bg-bg p-4 font-mono text-xs leading-relaxed">
+          {codexSnippet}
+        </pre>
+        <p className="mb-3 mt-4 text-sm leading-relaxed text-muted">
+          Alternatively, use this static header if Codex is launched without the environment
+          variable. Choose one authentication option and keep the token in your personal config.
+          Mint the PAT on this board; a token from another deployment will not authenticate here.
+          Connection names such as bothyboard-local are labels; the URL selects the board.
+        </p>
+        <pre className="overflow-x-auto rounded-[var(--radius-lg)] border border-border bg-bg p-4 font-mono text-xs leading-relaxed">
+          {codexHeaderSnippet}
+        </pre>
+        <h3 className="mb-2 mt-4 text-sm font-medium">Install the Codex skill</h3>
+        <p className="text-sm leading-relaxed text-muted">
+          Run this in the repository where Codex will do the work. For personal use across
+          repositories, use ~/.agents/skills/bothy-board instead. The BothyBoard source repository
+          already includes a link to this shared skill.
+        </p>
+        <pre className="mt-3 overflow-x-auto rounded-[var(--radius-md)] bg-bg p-3 font-mono text-xs text-muted">
+          {`mkdir -p .agents/skills/bothy-board
+curl -fsSL ${origin}/skills/bothy-board/SKILL.md \\
+  -o .agents/skills/bothy-board/SKILL.md`}
+        </pre>
+        <p className="mt-3 text-sm leading-relaxed text-muted">
+          Select it with /skills or invoke $bothy-board. Restart Codex if it does not appear. Check
+          /mcp, then ask Codex to list projects on the chosen connection without modifying anything.
+          Available tools depend on the PAT scopes. A missing variable is a client configuration
+          error; HTTP 401 means the server rejected the PAT.
+        </p>
+        <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm leading-relaxed text-muted">
+          <li>Read an assigned card or use sync to inspect ready candidates in one project.</li>
+          <li>Claim with kind: codex and machineName; save agentId and continuationId.</li>
+          <li>Reuse those IDs for heartbeats; poll and post mailbox notes with the agent ID.</li>
+          <li>Submit work as review. Planting and landing require separate authorization.</li>
+          <li>tasks.next and session mint/bind/resume prepare Grok workers.</li>
+        </ol>
+        <h3 className="mb-2 mt-4 text-sm font-medium">Codex orchestration</h3>
+        <p className="text-sm leading-relaxed text-muted">
+          Use sync to inspect ready work and dependencies, then pass task IDs to Codex workers
+          through your client or runner. Each worker claims with its own identity. Steer through the
+          mailbox, independently verify review work, and attest with tasks.proofs.set when
+          authorized and granted factory:land. This server does not launch or resume Codex. The
+          shared skill includes the planning, dispatch, and review workflow.
+        </p>
+      </section>
+      <section>
+        <h2 className="mb-2 text-sm font-medium">Grok / JSON client config</h2>
         <pre className="overflow-x-auto rounded-[var(--radius-lg)] border border-border bg-bg p-4 font-mono text-xs leading-relaxed">
           {mcpSnippet}
         </pre>

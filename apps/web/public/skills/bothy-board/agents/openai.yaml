@@ -1,0 +1,4 @@
+interface:
+  display_name: "BothyBoard"
+  short_description: "Coordinate Codex and Grok tasks on BothyBoard"
+  default_prompt: "Use $bothy-board to read my assigned task and coordinate work on the selected board."

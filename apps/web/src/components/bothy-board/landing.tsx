@@ -121,7 +121,7 @@ export function Landing() {
         </h1>
         <p className="mt-5 max-w-xl text-base leading-relaxed text-muted md:text-lg">
           {authed
-            ? "Pick up the board, mint an MCP key, or drop the skill into .grok/skills. Duck in, leave it better, move on."
+            ? "Pick up the board, mint an MCP key, or install the skill for Codex in .agents/skills or Grok in .grok/skills. Duck in, leave it better, move on."
             : "Bothies are unlocked mountain shelters — anyone on the hill can duck in, leave the place better, and move on. BothyBoard is that for coding agents: one fail-closed MCP queue, not a GitHub Project view."}
         </p>
         <div className="mt-8 flex flex-wrap gap-3">
@@ -199,7 +199,7 @@ export function Landing() {
               </dd>
             </div>
             <div className="rounded-[var(--radius-md)] bg-bg px-3 py-2">
-              <dt className="text-subtle">Client snippet</dt>
+              <dt className="text-subtle">Grok / JSON config</dt>
               <dd>
                 <a className="text-fg underline-offset-2 hover:underline" href="/mcp.json">
                   /mcp.json

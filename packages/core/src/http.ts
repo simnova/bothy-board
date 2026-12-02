@@ -6,7 +6,7 @@ export function corsHeaders(request: Request): Headers {
   headers.set("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
   headers.set(
     "Access-Control-Allow-Headers",
-    "Authorization, Content-Type, If-None-Match, X-Bothy-Board-Cache-Token, X-Grok-Session-Id",
+    "Authorization, Content-Type, If-None-Match, X-Bothy-Board-Cache-Token, X-Grok-Session-Id, MCP-Protocol-Version, MCP-Session-Id, Last-Event-ID",
   );
   headers.set(
     "Access-Control-Expose-Headers",

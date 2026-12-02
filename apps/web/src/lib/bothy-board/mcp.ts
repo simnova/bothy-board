@@ -41,27 +41,24 @@ import { listMembers } from "@bothy-board/core/team";
 import type { AgentKind, TaskKind, TaskStatus } from "@bothy-board/core/types";
 import { type Actor, actorUserId, hasScope, projectFilter, resolveActor } from "./actor";
 import { handleMcpEvents } from "./mcp-events-rpc";
-
-type Rpc = {
-  jsonrpc?: string;
-  id?: string | number | null;
-  method?: string;
-  params?: Record<string, unknown>;
-};
+import { type Rpc, receiveMcpMessage } from "./mcp-protocol";
 
 const PROTOCOL = "2025-03-26";
 const SERVER_VERSION = "0.7.1";
 
 const INSTRUCTIONS = `BothyBoard is the shared shelter — a logbook for humans and coding agents.
 
-Install the skill: GET /skills/bothy-board/SKILL.md → .grok/skills/bothy-board/SKILL.md
+Install the skill: GET /skills/bothy-board/SKILL.md → .grok/skills/bothy-board/SKILL.md (Grok) or .agents/skills/bothy-board/SKILL.md (Codex).
+Codex workers: read an assigned task or inspect sync { projectId } readyIds, then tasks.claim { taskId, name, kind: codex, machineName }. Save agentId and continuationId; reuse them on agents.heartbeat { currentTaskId, kind: codex, name, machineName }. mailbox.poll uses excludeAuthorAgentId; mailbox.post uses authorAgentId. Save nextSince. Submit tasks.update to review. Omit Grok session IDs. tasks.next always prepares a Grok session, so Codex workers use sync + claim; session mint/bind/resume and spawnCommand launch Grok workers. Select the skill with /skills or $bothy-board.
 Discovery: GET /api/mcp (no auth), /llms.txt, /mcp.json. Resource bothy://skill is the same markdown.
 
-Orchestrator: tasks.next { projectId, machineName, cacheToken } returns spawnCommand — run that, do not invent grok -p. {task:null} and unchanged:true are success. A token that sees several projects must pass projectId. Land only via tasks.proofs.set (attestation). Workers set review, never done. review holds write_roots until land; the heartbeat TTL does not clear it.
+Codex orchestrator: projects.list then sync { projectId, cacheToken } to inspect readyIds, dependencies, write_roots, in-flight work, and review cards. When authorized to plan work, list projects.fields.list, create/decompose cards with the required contract, then tasks.plant with factory:plant. Dispatch task IDs through the available Codex worker mechanism; each worker calls tasks.claim with kind: codex, its own identity and machineName, then keeps its returned agentId + continuationId. Do not claim all workers' tasks under one orchestrator identity. Use mailbox.post/poll for steering. Re-read tasks.get for review, independently run the card's TREE proofs, then tasks.proofs.set only with factory:land and the authorized reviewer role. This server does not launch or resume Codex processes. Do not use tasks.next or Grok sessions for Codex dispatch.
 
-Worker: bind GROK_SESSION_ID, tasks.get, mailbox.poll { taskId or taskIds, since, excludeGrokSessionId } (the only mid-run steer — comments are an audit log). Do not filter on authorName. heartbeat. Dead end: treatments.fail. Cannot continue: tasks.release. JSON-RPC batching is not supported.
+Grok orchestrator: tasks.next { projectId, machineName, cacheToken } returns spawnCommand — run that, do not invent grok -p. {task:null} and unchanged:true are success. A token that sees several projects must pass projectId. Land only via tasks.proofs.set (attestation). Workers set review, never done. review holds write_roots until land; the heartbeat TTL does not clear it.
 
-Events: events/list, events/subscribe { delivery.mode: poll }, events/poll. task.ready / task.review / task.landed / mailbox.message are wakes. They are not claims — still call tasks.next or tasks.proofs.set. Webhook and events/stream are not supported. cursor null means now. events/poll waitMs (max 20000) holds the request; an empty hold returns nextPollMs 0 — open the next poll, do not also sleep 15s. 504 and connection resets are transient.
+Grok worker: bind GROK_SESSION_ID, tasks.get, mailbox.poll { taskId or taskIds, since, excludeGrokSessionId } (the only mid-run steer — comments are an audit log). Do not filter on authorName. heartbeat. Dead end: treatments.fail. Cannot continue: tasks.release. JSON-RPC batching is not supported.
+
+Events: events/list, events/subscribe { delivery.mode: poll }, events/poll. task.ready / task.review / task.landed / mailbox.message are wakes. They are not claims — Grok orchestration uses tasks.next, Codex workers use sync + tasks.claim, and authorized reviewers use tasks.proofs.set. events/* are custom HTTP RPC methods, not tools exposed by a standard Codex MCP connection. Webhook and events/stream are not supported. cursor null means now. events/poll waitMs (max 20000) holds the request; an empty hold returns nextPollMs 0 — open the next poll, do not also sleep 15s. 504 and connection resets are transient.
 
 Owner plants with tasks.plant after TREE done_when. Create refuses title-only. tasks.import is Idle-only, no auto-plant.`;
 
@@ -72,7 +69,8 @@ const RESOURCES = [
     uri: "bothy://skill",
     name: "bothy-board skill",
     mimeType: "text/markdown",
-    description: "Install as .grok/skills/bothy-board/SKILL.md",
+    description:
+      "Install as .grok/skills/bothy-board/SKILL.md (Grok) or .agents/skills/bothy-board/SKILL.md (Codex)",
   },
   {
     uri: "bothy://llms",
@@ -102,7 +100,7 @@ const TOOLS = [
   {
     name: "bothy-board_tasks_next",
     description:
-      "Next Planted+ready leaf in one project whose write_roots do not overlap in-flight work. Pass projectId when the PAT sees more than one project. Pass machineName (mints spawnCommand) and cacheToken. { task:null } and unchanged:true are success. Run spawnCommand — do not invent grok -p. Not a monitor.",
+      "Grok orchestration: prepares a Grok session and spawnCommand. Codex workers use sync + tasks.claim instead. Next Planted+ready leaf in one project whose write_roots do not overlap in-flight work. Pass projectId when the PAT sees more than one project. Pass machineName (mints spawnCommand) and cacheToken. { task:null } and unchanged:true are success. Run spawnCommand — do not invent grok -p. Not a monitor.",
     inputSchema: {
       type: "object",
       properties: {
@@ -236,7 +234,7 @@ const TOOLS = [
   {
     name: "bothy-board_tasks_claim",
     description:
-      "CAS claim: Planted+ready+unassigned. Second claim returns already_claimed. Prefer mint then spawn then bind (bind auto-claims).",
+      "CAS claim: Planted+ready+unassigned. machineName is required. Codex workers pass kind: codex and save returned agentId + continuationId for heartbeat and mailbox identity. Second claim returns already_claimed. Grok workers prefer mint then spawn then bind (bind auto-claims).",
     inputSchema: {
       type: "object",
       properties: {
@@ -395,7 +393,7 @@ const TOOLS = [
   {
     name: "bothy-board_agents_heartbeat",
     description:
-      "Register or resume an agent. Pass grokSessionId from GROK_SESSION_ID. Call every few minutes.",
+      "Register or resume an agent. Codex: reuse agentId + continuationId returned by tasks.claim, pass kind: codex, name, machineName, and currentTaskId. Grok: pass grokSessionId from GROK_SESSION_ID. Call every few minutes.",
     inputSchema: {
       type: "object",
       properties: {
@@ -953,6 +951,14 @@ export async function handleMcp(request: Request): Promise<Response> {
   try {
     if (request.method === "GET") {
       await enforceIpLimit(request);
+      // A Streamable HTTP client opens GET for SSE. This stateless server has no
+      // server-initiated stream; keep the public JSON discovery for ordinary GETs.
+      if (request.headers.get("accept")?.includes("text/event-stream")) {
+        return new Response(null, {
+          status: 405,
+          headers: { ...Object.fromEntries(corsHeaders(request)), Allow: "POST, OPTIONS" },
+        });
+      }
       return json(
         {
           name: "bothy-board",
@@ -976,15 +982,9 @@ export async function handleMcp(request: Request): Promise<Response> {
     const actor = await resolveActor(request);
     if (!actor) return json({ error: "Unauthorized" }, 401, request);
 
-    const body = await request.json().catch(() => ({}));
-    if (Array.isArray(body)) {
-      return json(
-        fail(null, -32600, "JSON-RPC batching is not supported. Send one request."),
-        200,
-        request,
-      );
-    }
-    const rpc = body as Rpc;
+    const message = await receiveMcpMessage(request, corsHeaders(request));
+    if (message instanceof Response) return message;
+    const rpc = message;
     rpcId = rpc.id ?? null;
     rpcMethod = rpc.method ?? "";
     const id = rpcId;
